@@ -10,6 +10,7 @@ Feature 分支部署流水线的**试验仓**：在把完整方案落到 kubedl 
 - `design/feature-env-experiment.md` — **本次试验记录**（进度 + 验证步骤 + 结果占位）
 - `dev-workflow.md` — 面向开发者的使用流程
 
+test
 ## 仓内结构
 
 ```
