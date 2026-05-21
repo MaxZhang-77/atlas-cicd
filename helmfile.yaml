@@ -1,0 +1,27 @@
+# 单仓试验：app 代码 + chart + helmfile 同仓
+# CI deploy job 用法：
+#   helmfile -e feature \
+#     --state-values-set namespace=feat-foo \
+#     --state-values-set imageTag=abc1234 \
+#     --state-values-set featureName=foo \
+#     apply
+environments:
+  feature:
+    values:
+      - environments/feature.yaml.gotmpl
+
+---
+releases:
+  - name: atlas-cicd
+    namespace: {{ .Values.namespace }}
+    chart: ./charts/atlas-cicd
+    createNamespace: true
+    values:
+      - image:
+          repository: {{ .Values.image.repository }}
+          tag: {{ .Values.image.tag }}
+      - featureName: {{ .Values.featureName }}
+      - ingress:
+          enabled: true
+          host: {{ .Values.ingress.host }}
+          className: {{ .Values.ingress.className }}

@@ -1,0 +1,87 @@
+name: Feature Env Cleanup
+
+# 每天 UTC 02:00 (北京时间 10:00) 扫描 feature/** 分支
+# 条件: 最后 commit 超过 7 天 AND 无 open PR -> 删除远端分支
+# 远端分支删除后, GitHub 触发 delete event -> feature-env-destroy.yml 兜底清理 namespace
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '只打印不删除 (true/false)'
+        required: false
+        default: 'true'
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-22.04
+    env:
+      STALE_DAYS: 7
+      DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Scan & cleanup stale feature branches
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          NOW=$(date -u +%s)
+          THRESHOLD=$(( STALE_DAYS * 24 * 3600 ))
+
+          echo "Repo: $GH_REPO"
+          echo "Stale threshold: ${STALE_DAYS} days"
+          echo "Dry run: $DRY_RUN"
+          echo "---"
+
+          # 列出所有 feature/* 分支 (paginate)
+          BRANCHES=$(gh api --paginate "repos/${GH_REPO}/branches" --jq '.[].name' | grep -E '^feature/' || true)
+          if [[ -z "$BRANCHES" ]]; then
+            echo "无 feature/* 分支"
+            exit 0
+          fi
+
+          DELETED=0
+          KEPT=0
+          while IFS= read -r BRANCH; do
+            [[ -z "$BRANCH" ]] && continue
+            echo "检查: $BRANCH"
+
+            # 取最后 commit 时间
+            COMMIT_DATE=$(gh api "repos/${GH_REPO}/branches/${BRANCH}" --jq '.commit.commit.committer.date')
+            COMMIT_TS=$(date -u -d "$COMMIT_DATE" +%s)
+            AGE=$(( NOW - COMMIT_TS ))
+            AGE_DAYS=$(( AGE / 86400 ))
+
+            if (( AGE < THRESHOLD )); then
+              echo "  ↳ 跳过: 最后 commit ${AGE_DAYS} 天前 (未超过 ${STALE_DAYS} 天)"
+              KEPT=$(( KEPT + 1 ))
+              continue
+            fi
+
+            # 检查有无 open PR
+            OPEN_PRS=$(gh pr list --repo "$GH_REPO" --head "$BRANCH" --state open --json number --jq 'length')
+            if (( OPEN_PRS > 0 )); then
+              echo "  ↳ 跳过: 最后 commit ${AGE_DAYS} 天前, 但有 ${OPEN_PRS} 个 open PR"
+              KEPT=$(( KEPT + 1 ))
+              continue
+            fi
+
+            if [[ "$DRY_RUN" == "true" ]]; then
+              echo "  ↳ [DRY RUN] 将删除: 最后 commit ${AGE_DAYS} 天前, 无 open PR"
+            else
+              echo "  ↳ 删除: 最后 commit ${AGE_DAYS} 天前, 无 open PR"
+              gh api -X DELETE "repos/${GH_REPO}/git/refs/heads/${BRANCH}"
+              DELETED=$(( DELETED + 1 ))
+            fi
+          done <<< "$BRANCHES"
+
+          echo "---"
+          echo "完成: 删除 ${DELETED}, 保留 ${KEPT}"

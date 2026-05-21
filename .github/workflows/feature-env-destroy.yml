@@ -1,0 +1,62 @@
+name: Feature Env Destroy
+
+# 试验版：单仓 + 无中间件
+# 监听 GitHub delete event: feature/* 分支被删除时触发
+on:
+  delete:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: '手动指定要销毁的 feature 分支名 (如 feature/foo)'
+        required: true
+
+jobs:
+  destroy:
+    if: |
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.ref_type == 'branch' && startsWith(github.event.ref, 'feature/'))
+    runs-on: [self-hosted, internal-net]
+    env:
+      RAW_REF: ${{ github.event.inputs.branch || github.event.ref }}
+    steps:
+      - name: Parse feature name
+        id: parse
+        run: |
+          set -euo pipefail
+          REF="${RAW_REF#feature/}"
+          if [[ ! "$REF" =~ ^[a-z][a-z0-9-]{1,38}[a-z0-9]$ ]]; then
+            echo "::warning::分支名 '$RAW_REF' 不符合 feature/<name> 规则, 跳过"
+            exit 0
+          fi
+          echo "feature_name=$REF" >> "$GITHUB_OUTPUT"
+          echo "namespace=feat-$REF" >> "$GITHUB_OUTPUT"
+
+      # 分支已被删除, 不能 checkout 它. 取 main 分支的 helmfile/chart 做 destroy.
+      - name: Checkout main (helmfile + chart)
+        if: steps.parse.outputs.feature_name != ''
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Helmfile destroy
+        if: steps.parse.outputs.feature_name != ''
+        env:
+          NAMESPACE: ${{ steps.parse.outputs.namespace }}
+          FEATURE_NAME: ${{ steps.parse.outputs.feature_name }}
+        run: |
+          set -euo pipefail
+          echo "==> Destroying namespace=${NAMESPACE}"
+          # destroy 失败 (release 已不存在等) 不阻塞 namespace 兜底删除
+          helmfile -e feature \
+            --state-values-set namespace="${NAMESPACE}" \
+            --state-values-set featureName="${FEATURE_NAME}" \
+            --state-values-set imageTag=placeholder \
+            destroy || echo "::warning::helmfile destroy 报错, 继续直接删 namespace"
+
+      - name: Delete namespace
+        if: steps.parse.outputs.namespace != ''
+        env:
+          NAMESPACE: ${{ steps.parse.outputs.namespace }}
+        run: |
+          kubectl delete namespace "${NAMESPACE}" --ignore-not-found --wait=false
+          echo "::notice::Namespace ${NAMESPACE} marked for deletion"

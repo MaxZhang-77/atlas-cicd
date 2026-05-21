@@ -1,0 +1,122 @@
+name: Docker Image CI
+
+# 试验版：单组件 (atlas-cicd) + 单仓 (helm/helmfile 同仓)
+# 触发：push feature/** -> build (公网 runner) + deploy (内网 self-hosted runner)
+#       push tag v*       -> build only
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '镜像 tag (workflow_dispatch 时使用)'
+        required: true
+  push:
+    branches:
+      - 'feature/**'
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    outputs:
+      feature_name: ${{ steps.validate_branch.outputs.feature_name }}
+      version: ${{ steps.set_version.outputs.version }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Validate feature branch name
+        id: validate_branch
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/')
+        run: |
+          set -euo pipefail
+          NAME="${GITHUB_REF_NAME#feature/}"
+          if [[ ! "$NAME" =~ ^[a-z][a-z0-9-]{1,38}[a-z0-9]$ ]]; then
+            echo "::error::feature 分支名不合规: '$NAME'"
+            echo "规则: feature/<name>, 小写字母开头, 仅 [a-z0-9-], 长度 3-40, 不以 - 结尾"
+            exit 1
+          fi
+          echo "feature_name=$NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ vars.GO_VERSION || '1.22' }}
+
+      - name: Lint & build
+        run: |
+          go fmt ./...
+          go vet ./...
+          CGO_ENABLED=0 go build -o /tmp/atlas-cicd ./...
+
+      - name: Log in to Docker Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ vars.DOCKER_REGISTRY }}
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Set image version
+        id: set_version
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            VERSION="${{ github.event.inputs.version }}"
+          elif [[ "${{ github.ref_type }}" == "tag" ]]; then
+            VERSION="${{ github.ref_name }}"
+          else
+            VERSION="${GITHUB_SHA:0:7}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "镜像版本: $VERSION"
+
+      - name: Build & push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          build-args: |
+            VERSION=${{ steps.set_version.outputs.version }}
+            GO_VERSION=${{ vars.GO_VERSION || '1.22' }}
+          tags: ${{ vars.DOCKER_REGISTRY }}/atlas-cicd:${{ steps.set_version.outputs.version }}
+
+  # deploy job: 派给内网 self-hosted runner, 直接 helmfile apply
+  # 试验版本: helm chart + helmfile 与代码同仓, 不再 checkout 独立的 deploy 仓
+  deploy:
+    needs: build
+    runs-on: [self-hosted, internal-net]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/feature/')
+    concurrency:
+      group: deploy-${{ github.ref }}
+      cancel-in-progress: true
+    env:
+      FEATURE_NAME: ${{ needs.build.outputs.feature_name }}
+      IMAGE_TAG: ${{ needs.build.outputs.version }}
+      NAMESPACE: feat-${{ needs.build.outputs.feature_name }}
+    steps:
+      - name: Checkout (same commit, for helmfile + chart)
+        uses: actions/checkout@v4
+
+      - name: Deploy via helmfile
+        env:
+          DOCKER_REGISTRY: ${{ vars.DOCKER_REGISTRY }}
+        run: |
+          set -euo pipefail
+          echo "==> Deploying namespace=${NAMESPACE} imageTag=${IMAGE_TAG}"
+          helmfile -e feature \
+            --state-values-set namespace="${NAMESPACE}" \
+            --state-values-set imageTag="${IMAGE_TAG}" \
+            --state-values-set featureName="${FEATURE_NAME}" \
+            apply --skip-diff-on-install
+
+      - name: Wait for rollout
+        run: |
+          kubectl -n "${NAMESPACE}" rollout status deployment --timeout=300s
+
+      - name: Print env URL
+        run: |
+          echo "::notice::Feature env ready: namespace=${NAMESPACE} imageTag=${IMAGE_TAG}"
+          kubectl -n "${NAMESPACE}" get ingress \
+            -o jsonpath='{range .items[*]}https://{.spec.rules[0].host}{"\n"}{end}'
