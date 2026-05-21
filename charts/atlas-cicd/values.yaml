@@ -2,6 +2,8 @@ image:
   repository: ghcr.io/maxzhang-77/atlas-cicd
   tag: dev
   pullPolicy: IfNotPresent
+  # 若把 GHCR package 设为 private, 在这里填 K8s 中的 imagePullSecret name
+  pullSecrets: []
 
 replicaCount: 1
 

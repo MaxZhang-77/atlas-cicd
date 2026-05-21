@@ -77,8 +77,8 @@ atlas-cicd/
 | Self-hosted runner 已注册到 `MaxZhang-77/atlas-cicd` repo | ☐ 待确认 | labels: `self-hosted, internal-net` |
 | Runner pod 有创建 `feat-*` namespace 权限 | ☐ 待确认 | 见 `feature-env-implementation.md` P0.2 ClusterRole |
 | Runner 镜像内置 `helmfile` / `helm` / `kubectl` | ☐ 待确认 | design 文档明确指出 `myoung34/github-runner` 默认不含 helmfile |
-| GitHub Secret `DOCKER_USERNAME` / `DOCKER_PASSWORD` 已配 | ☐ 待确认 | |
-| GitHub Var `DOCKER_REGISTRY` 已配 | ☐ 待确认 | 试验镜像就推这里 |
+| 镜像仓库：GHCR | ✅ 选定 | 镜像名 `ghcr.io/maxzhang-77/atlas-cicd`，workflow 用 `secrets.GITHUB_TOKEN` push，无需额外 secret |
+| GHCR package 可见性 | ☐ 待确认 | 首次 push 后到 `https://github.com/users/MaxZhang-77/packages/container/atlas-cicd/settings` 把可见性改 **Public**（试验阶段免 pull secret） |
 | Ingress controller 已部署，`feat.example.com` 通配域名指向 ingress LB | ☐ 待确认 | 不通的话先用 port-forward 验证 |
 | 镜像 pull secret 已配置到默认 ServiceAccount（或 chart 里加 imagePullSecret） | ☐ 待确认 | 否则 pod 起不来 |
 

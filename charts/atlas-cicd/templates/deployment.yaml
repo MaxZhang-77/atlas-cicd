@@ -17,6 +17,12 @@ spec:
         # 强制每次 imageTag 变化都触发 pod 重建 (即使 tag 没变也滚一遍)
         atlas.cicd/imageTag: {{ .Values.image.tag | quote }}
     spec:
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . }}
+        {{- end }}
+      {{- end }}
       containers:
         - name: app
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"

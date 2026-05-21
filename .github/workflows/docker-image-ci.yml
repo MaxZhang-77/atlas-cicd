@@ -15,6 +15,13 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  contents: read
+  packages: write   # GITHUB_TOKEN 需要 packages:write 才能 push 镜像到 GHCR
+
+env:
+  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/atlas-cicd
+
 jobs:
   build:
     runs-on: ubuntu-22.04
@@ -50,12 +57,12 @@ jobs:
           go vet ./...
           CGO_ENABLED=0 go build -o /tmp/atlas-cicd ./...
 
-      - name: Log in to Docker Registry
+      - name: Log in to GHCR
         uses: docker/login-action@v3
         with:
-          registry: ${{ vars.DOCKER_REGISTRY }}
-          username: ${{ secrets.DOCKER_USERNAME }}
-          password: ${{ secrets.DOCKER_PASSWORD }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set image version
         id: set_version
@@ -80,7 +87,7 @@ jobs:
           build-args: |
             VERSION=${{ steps.set_version.outputs.version }}
             GO_VERSION=${{ vars.GO_VERSION || '1.22' }}
-          tags: ${{ vars.DOCKER_REGISTRY }}/atlas-cicd:${{ steps.set_version.outputs.version }}
+          tags: ${{ env.IMAGE_NAME }}:${{ steps.set_version.outputs.version }}
 
   # deploy job: 派给内网 self-hosted runner, 直接 helmfile apply
   # 试验版本: helm chart + helmfile 与代码同仓, 不再 checkout 独立的 deploy 仓
@@ -101,14 +108,15 @@ jobs:
 
       - name: Deploy via helmfile
         env:
-          DOCKER_REGISTRY: ${{ vars.DOCKER_REGISTRY }}
+          IMAGE_REPOSITORY: ${{ env.IMAGE_NAME }}
         run: |
           set -euo pipefail
-          echo "==> Deploying namespace=${NAMESPACE} imageTag=${IMAGE_TAG}"
+          echo "==> Deploying namespace=${NAMESPACE} imageTag=${IMAGE_TAG} repo=${IMAGE_REPOSITORY}"
           helmfile -e feature \
             --state-values-set namespace="${NAMESPACE}" \
             --state-values-set imageTag="${IMAGE_TAG}" \
             --state-values-set featureName="${FEATURE_NAME}" \
+            --state-values-set imageRepository="${IMAGE_REPOSITORY}" \
             apply --skip-diff-on-install
 
       - name: Wait for rollout

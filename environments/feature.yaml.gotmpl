@@ -1,11 +1,11 @@
-# CI 通过 --state-values-set 注入 namespace / imageTag / featureName
-# 这里给默认值 + 派生字段，便于本地 helmfile template 调试
+# CI 通过 --state-values-set 注入 namespace / imageTag / featureName / imageRepository
+# 这里给默认值 + 派生字段, 便于本地 helmfile template 调试
 namespace: {{ .StateValues.namespace | default "feat-local" }}
 featureName: {{ .StateValues.featureName | default "local" }}
 
 image:
-  # 镜像仓库地址，与 CI 的 DOCKER_REGISTRY var 保持一致
-  repository: {{ env "DOCKER_REGISTRY" | default "ghcr.io/maxzhang-77" }}/atlas-cicd
+  # 默认指向 GHCR; CI 通过 --state-values-set imageRepository 显式注入, 这里仅作 fallback
+  repository: {{ .StateValues.imageRepository | default "ghcr.io/maxzhang-77/atlas-cicd" }}
   tag: {{ .StateValues.imageTag | default "dev" }}
 
 ingress:
