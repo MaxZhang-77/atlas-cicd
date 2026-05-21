@@ -20,7 +20,9 @@ permissions:
   packages: write   # GITHUB_TOKEN 需要 packages:write 才能 push 镜像到 GHCR
 
 env:
-  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/atlas-cicd
+  # GHCR 要求 repository name 全小写; 这里 hardcode 试验仓的固定值, 避免 ${{ github.repository_owner }}
+  # 返回 MaxZhang-77 导致 "repository name must be lowercase" 报错
+  IMAGE_NAME: ghcr.io/maxzhang-77/atlas-cicd
 
 jobs:
   build:
